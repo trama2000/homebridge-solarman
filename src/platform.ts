@@ -1,3 +1,4 @@
+import * as path from 'path';
 import {
   API,
   DynamicPlatformPlugin,
@@ -19,6 +20,7 @@ export class SolarmanPlatform implements DynamicPlatformPlugin {
   public solarApi!: SolarmanApi;
   private pollingInterval: number;
   private sensors: SolarSensor[] = [];
+  private readonly cachedAccessories: PlatformAccessory[] = [];
 
   constructor(
     public readonly log: Logger,
@@ -28,8 +30,6 @@ export class SolarmanPlatform implements DynamicPlatformPlugin {
     this.pollingInterval = (config.pollingInterval || 60) * 1000;
     this.api.on('didFinishLaunching', () => this.onReady());
   }
-
-  private readonly cachedAccessories: PlatformAccessory[] = [];
 
   configureAccessory(accessory: PlatformAccessory): void {
     this.log.info('Restoring cached accessory:', accessory.displayName);
@@ -47,6 +47,13 @@ export class SolarmanPlatform implements DynamicPlatformPlugin {
       this.config.plantId,
       this.log,
       this.config.token,
+      (() => {
+        try {
+          return path.join(this.api.user.storagePath(), '.solarman_token_state.json');
+        } catch {
+          return undefined;
+        }
+      })(),
     );
 
     try {
@@ -75,8 +82,7 @@ export class SolarmanPlatform implements DynamicPlatformPlugin {
       this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, newAccessories);
     }
     // Remove obsolete cached accessories (e.g. old 'irradiance' sensor)
-    const validSubtypes = new Set(SENSOR_TYPES.map(t => 'Solar ' + t));
-    const orphans = this.cachedAccessories.filter(a => !validSubtypes.has(a.context?.subtype || ''));
+    const orphans = this.cachedAccessories.filter(a => !new Set(SENSOR_TYPES.map(t => this.api.hap.uuid.generate(PLUGIN_NAME + '-' + t))).has(a.UUID));
     if (orphans.length > 0) {
       this.log.info('Removing ' + orphans.length + ' obsolete cached accessories');
       this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, orphans);
@@ -97,18 +103,36 @@ export class SolarmanPlatform implements DynamicPlatformPlugin {
       const surplusKW = parseFloat(Math.max(0, genKW - useKW).toFixed(2));
       for (const s of this.sensors) {
         switch (s.sensorType) {
-          case 'generation': s.updateValue(genKW); break;
-          case 'consumption': s.updateValue(useKW); break;
-          case 'battery': s.updateValue(data.batterySoc); break;
-          case 'surplus': s.updateValue(surplusKW); break;
-          case 'batteryPower': s.updateValue(data.batteryPower / 1000); break;
-          case 'chargePower': s.updateValue(data.chargePower / 1000); break;
-          case 'dischargePower': s.updateValue(data.dischargePower / 1000); break;
-          case 'purchasePower': s.updateValue(data.purchasePower / 1000); break;
-          case 'gridExport': s.updateValue(Math.max(0, data.gridPower) / 1000); break;
+          case 'generation':
+            s.updateValue(genKW);
+            break;
+          case 'consumption':
+            s.updateValue(useKW);
+            break;
+          case 'battery':
+            s.updateValue(data.batterySoc);
+            break;
+          case 'surplus':
+            s.updateValue(surplusKW);
+            break;
+          case 'batteryPower':
+            s.updateValue(data.batteryPower / 1000);
+            break;
+          case 'chargePower':
+            s.updateValue(data.chargePower / 1000);
+            break;
+          case 'dischargePower':
+            s.updateValue(data.dischargePower / 1000);
+            break;
+          case 'purchasePower':
+            s.updateValue(data.purchasePower / 1000);
+            break;
+          case 'gridExport':
+            s.updateValue(Math.max(0, data.gridPower) / 1000);
+            break;
         }
       }
-      this.log.info(`[Solarman] Poll: gen=${genKW}kW use=${useKW}kW bat=${data.batterySoc}% surplus=${surplusKW}kW batPwr=${(data.batteryPower/1000).toFixed(1)}kW charge=${(data.chargePower/1000).toFixed(1)}kW discharge=${(data.dischargePower/1000).toFixed(1)}kW grid=${(data.gridPower/1000).toFixed(2)}kW buy=${(data.purchasePower/1000).toFixed(1)}kW${data.irradiateIntensity ? ' irrad=' + data.irradiateIntensity + 'W/m2' : ''}`);
+      this.log.info(`[Solarman] Poll: gen=${genKW}kW use=${useKW}kW bat=${data.batterySoc}% surplus=${surplusKW}kW batPwr=${(data.batteryPower / 1000).toFixed(2)}kW charge=${(data.chargePower / 1000).toFixed(2)}kW discharge=${(data.dischargePower / 1000).toFixed(2)}kW grid=${(data.gridPower / 1000).toFixed(2)}kW buy=${(data.purchasePower / 1000).toFixed(2)}kW${data.irradiateIntensity ? ' irrad=' + data.irradiateIntensity + 'W/m2' : ''}`);
     } catch (e) {
       this.log.error('Polling failed:', String(e));
     }
