@@ -20,7 +20,6 @@ class SolarSensor {
         this.currentValue = 0;
         const config = SENSOR_CONFIG[sensorType];
         const C = this.platform.Characteristic;
-
         // Fix cached accessory displayName to match current config
         this.accessory.displayName = config.name;
         // Info service
@@ -43,11 +42,11 @@ class SolarSensor {
             .setProps({ validValues: [0] });
         // Current temperature = our value
         this.service.getCharacteristic(C.CurrentTemperature)
-            .setProps({ minValue: 0, maxValue: 10000, minStep: 0.1 })
+            .setProps({ minValue: 0, maxValue: 10000, minStep: 0.01 })
             .onGet(() => this.currentValue);
         // Target temperature = mirror current (read-only)
         this.service.getCharacteristic(C.TargetTemperature)
-            .setProps({ minValue: 0, maxValue: 10000, minStep: 0.1 })
+            .setProps({ minValue: 0, maxValue: 10000, minStep: 0.01 })
             .onGet(() => this.currentValue)
             .onSet(() => {
             this.service.updateCharacteristic(C.TargetTemperature, this.currentValue);
@@ -76,7 +75,7 @@ class SolarSensor {
         }
         else {
             // Value is already in kW from poll(), just round for display
-            display = Math.max(0, Math.round(value * 10) / 10);
+            display = Math.max(0, Math.round(value * 100) / 100);
         }
         this.currentValue = display;
         const C = this.platform.Characteristic;
