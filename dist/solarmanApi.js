@@ -39,8 +39,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SolarmanApi = void 0;
 const axios_1 = __importDefault(require("axios"));
 const crypto = __importStar(require("crypto"));
+const fs = __importStar(require("fs"));
 class SolarmanApi {
-    constructor(email, password, plantId, log, preToken) {
+    constructor(email, password, plantId, log, preToken, statePath) {
         this.email = email;
         this.password = password;
         this.log = log;
@@ -48,6 +49,8 @@ class SolarmanApi {
         this.tokenExpiry = 0;
         this.plantId = plantId;
         this.preToken = preToken || '';
+        this.statePath = process.env.SOLARMAN_STATE || statePath ||
+            '/var/lib/homebridge/.solarman_token_state.json';
         this.client = axios_1.default.create({
             baseURL: 'https://globalpro.solarmanpv.com',
             timeout: 30000,
@@ -67,13 +70,86 @@ class SolarmanApi {
     hashPassword(pwd) {
         return crypto.createHash('sha256').update(pwd).digest('hex');
     }
+    expFromJwt(tok) {
+        try {
+            const p = tok.split('.')[1];
+            const d = JSON.parse(Buffer.from(p, 'base64').toString('utf8'));
+            return d.exp ? d.exp * 1000 : 0;
+        }
+        catch {
+            return 0;
+        }
+    }
+    loadState() {
+        try {
+            return JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+        }
+        catch {
+            return null;
+        }
+    }
+    saveState(access, refresh) {
+        try {
+            const st = this.loadState() || {};
+            st.access_token = access;
+            if (refresh) {
+                st.refresh_token = refresh;
+            }
+            st.renewed_at = Math.floor(Date.now() / 1000);
+            const tmp = this.statePath + '.tmp';
+            fs.writeFileSync(tmp, JSON.stringify(st, null, 2), { mode: 0o600 });
+            fs.renameSync(tmp, this.statePath);
+        }
+        catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            this.log.warn('[Solarman] Could not persist token state:', msg);
+        }
+    }
+    async refreshWithToken() {
+        const st = this.loadState();
+        const rtok = st && st.refresh_token;
+        if (!rtok) {
+            return false;
+        }
+        try {
+            const body = new URLSearchParams({
+                grant_type: 'refresh_token',
+                refresh_token: rtok,
+                client_id: 'test',
+            });
+            const res = await axios_1.default.post('https://globalpro.solarmanpv.com/oauth2-s/oauth/token', body.toString(), { timeout: 30000, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+            const at = res.data && res.data.access_token;
+            if (!at || at.length < 500) {
+                return false;
+            }
+            // The refresh_token ROTATES on each use: persist the new one immediately
+            this.saveState(at, res.data.refresh_token);
+            this.token = at;
+            this.tokenExpiry = this.expFromJwt(at) || (Date.now() + 86400000);
+            this.log.info('[Solarman] Token refreshed via refresh_token, valid until', new Date(this.tokenExpiry).toISOString());
+            return true;
+        }
+        catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            this.log.warn('[Solarman] refresh_token flow failed:', msg);
+            return false;
+        }
+    }
     async login(forceOAuth = false) {
-        // If a pre-configured token is provided, use it directly (skip OAuth)
-        if (this.preToken && !forceOAuth) {
-            this.token = this.preToken;
-            this.tokenExpiry = Date.now() + 86400000 * 30; // 30 days
-            this.log.info('[Solarman] Using pre-configured token');
+        // 1) Preferred: renew via refresh_token (no bridge restart needed)
+        if (await this.refreshWithToken()) {
             return;
+        }
+        // 2) Pre-configured token, only while still valid
+        if (this.preToken && !forceOAuth) {
+            const exp = this.expFromJwt(this.preToken);
+            if (!exp || exp > Date.now() + 300000) {
+                this.token = this.preToken;
+                this.tokenExpiry = exp || (Date.now() + 86400000);
+                this.log.info('[Solarman] Using pre-configured token');
+                return;
+            }
+            this.log.warn('[Solarman] Pre-configured token expired, falling back to OAuth');
         }
         try {
             this.log.info('[Solarman] Attempting login to globalpro.solarmanpv.com...');
@@ -99,7 +175,7 @@ class SolarmanApi {
         }
     }
     async ensureAuth() {
-        if (!this.token || Date.now() > this.tokenExpiry - 60000) {
+        if (!this.token || Date.now() > this.tokenExpiry - 300000) {
             await this.login();
         }
     }
@@ -141,6 +217,35 @@ class SolarmanApi {
         // Real values from API
         const gen = plant.generationPower || 0;
         const use = plant.usePower || 0;
+        // v1.2.5: flujo en tiempo real medido (mismo dato que la web de SOLARMAN).
+        // wirePower: positivo = vertiendo a red, negativo = comprando de red.
+        let rt = null;
+        try {
+            const r2 = await this.client.get('/maintain-s/fast/system/' + plantId);
+            if (r2.data && typeof r2.data.generationPower === 'number')
+                rt = r2.data;
+        }
+        catch (e) {
+            this.log.warn('[Solarman] fast/system no disponible, uso el calculo aproximado:', String(e?.message || e));
+        }
+        if (rt) {
+            const wire = rt.wirePower || 0;
+            const charge = Math.abs(rt.chargePower || 0);
+            const discharge = Math.abs(rt.dischargePower || 0);
+            return {
+                generationPower: rt.generationPower || 0,
+                usePower: rt.usePower || 0,
+                batterySoc: (typeof rt.batterySoc === 'number') ? rt.batterySoc : (plant.batterySoc || 0),
+                buyPower: Math.abs(rt.buyPower || 0),
+                gridPower: wire > 0 ? wire : 0,
+                batteryPower: Math.abs(rt.batteryPower || (charge - discharge)),
+                chargePower: charge,
+                dischargePower: discharge,
+                purchasePower: wire < 0 ? Math.abs(wire) : 0,
+                irradiateIntensity: plant.irradiateIntensity || 0,
+            };
+        }
+        // Fallback (v1.2.4): calculo aproximado a partir del resumen de la planta
         const grid = plant.gridPower || 0; // positive=exporting, negative=importing
         const soc = plant.batterySoc || 0;
         // Calculate battery power: gen - use - grid

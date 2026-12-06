@@ -1,6 +1,40 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SolarmanPlatform = void 0;
+const path = __importStar(require("path"));
 const settings_1 = require("./settings");
 const solarmanApi_1 = require("./solarmanApi");
 const solarSensor_1 = require("./solarSensor");
@@ -26,7 +60,14 @@ class SolarmanPlatform {
             this.log.error('Missing email or password in config');
             return;
         }
-        this.solarApi = new solarmanApi_1.SolarmanApi(this.config.email, this.config.password, this.config.plantId, this.log, this.config.token);
+        this.solarApi = new solarmanApi_1.SolarmanApi(this.config.email, this.config.password, this.config.plantId, this.log, this.config.token, (() => {
+            try {
+                return path.join(this.api.user.storagePath(), '.solarman_token_state.json');
+            }
+            catch {
+                return undefined;
+            }
+        })());
         try {
             await this.solarApi.login();
         }
@@ -54,8 +95,7 @@ class SolarmanPlatform {
             this.api.registerPlatformAccessories(settings_1.PLUGIN_NAME, settings_1.PLATFORM_NAME, newAccessories);
         }
         // Remove obsolete cached accessories (e.g. old 'irradiance' sensor)
-        const validSubtypes = new Set(SENSOR_TYPES.map(t => 'Solar ' + t));
-        const orphans = this.cachedAccessories.filter(a => !validSubtypes.has(a.context?.subtype || ''));
+        const orphans = this.cachedAccessories.filter(a => !new Set(SENSOR_TYPES.map(t => this.api.hap.uuid.generate(settings_1.PLUGIN_NAME + '-' + t))).has(a.UUID));
         if (orphans.length > 0) {
             this.log.info('Removing ' + orphans.length + ' obsolete cached accessories');
             this.api.unregisterPlatformAccessories(settings_1.PLUGIN_NAME, settings_1.PLATFORM_NAME, orphans);
@@ -102,7 +142,7 @@ class SolarmanPlatform {
                         break;
                 }
             }
-            this.log.info(`[Solarman] Poll: gen=${genKW}kW use=${useKW}kW bat=${data.batterySoc}% surplus=${surplusKW}kW batPwr=${(data.batteryPower / 1000).toFixed(1)}kW charge=${(data.chargePower / 1000).toFixed(1)}kW discharge=${(data.dischargePower / 1000).toFixed(1)}kW grid=${(data.gridPower / 1000).toFixed(2)}kW buy=${(data.purchasePower / 1000).toFixed(1)}kW${data.irradiateIntensity ? ' irrad=' + data.irradiateIntensity + 'W/m2' : ''}`);
+            this.log.info(`[Solarman] Poll: gen=${genKW}kW use=${useKW}kW bat=${data.batterySoc}% surplus=${surplusKW}kW batPwr=${(data.batteryPower / 1000).toFixed(2)}kW charge=${(data.chargePower / 1000).toFixed(2)}kW discharge=${(data.dischargePower / 1000).toFixed(2)}kW grid=${(data.gridPower / 1000).toFixed(2)}kW buy=${(data.purchasePower / 1000).toFixed(2)}kW${data.irradiateIntensity ? ' irrad=' + data.irradiateIntensity + 'W/m2' : ''}`);
         }
         catch (e) {
             this.log.error('Polling failed:', String(e));
