@@ -9,8 +9,8 @@ export declare class SolarmanPlatform implements DynamicPlatformPlugin {
     solarApi: SolarmanApi;
     private pollingInterval;
     private sensors;
-    constructor(log: Logger, config: PlatformConfig, api: API);
     private readonly cachedAccessories;
+    constructor(log: Logger, config: PlatformConfig, api: API);
     configureAccessory(accessory: PlatformAccessory): void;
     private onReady;
     private poll;
