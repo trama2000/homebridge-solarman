@@ -20,8 +20,13 @@ export declare class SolarmanApi {
     private tokenExpiry;
     private plantId;
     private preToken;
-    constructor(email: string, password: string, plantId: number | undefined, log: Logger, preToken?: string);
+    private statePath;
+    constructor(email: string, password: string, plantId: number | undefined, log: Logger, preToken?: string, statePath?: string);
     private hashPassword;
+    private expFromJwt;
+    private loadState;
+    private saveState;
+    private refreshWithToken;
     login(forceOAuth?: boolean): Promise<void>;
     private ensureAuth;
     private getPlantId;
